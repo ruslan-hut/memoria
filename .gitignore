@@ -1,0 +1,8 @@
+bin/
+*.test
+coverage.out
+coverage.html
+.env
+.DS_Store
+.idea/
+config/config.local.yaml

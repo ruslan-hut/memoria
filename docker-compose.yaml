@@ -1,0 +1,31 @@
+services:
+  server:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017
+      - MONGODB_DATABASE=memoria
+      - API_KEYS=dev-api-key
+      - OBFUSCATE_KEYS=dev-obfuscate-key
+      - VERSIONS_RETENTION_DAYS=${VERSIONS_RETENTION_DAYS:-180}
+      - LOG_LEVEL=debug
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mongodb:
+    image: mongo:7.0
+    # port not published: other local stacks (pick) already hold 27017
+    volumes:
+      - mongodb_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  mongodb_data:
