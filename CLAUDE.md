@@ -55,3 +55,5 @@ docs/api.md                 API contract for the 1C side
 ## Deployment
 
 Docker image: no `config.yaml` (dev keys never ship) and no mask rules — env only, rules mounted at `/etc/memoria/obfuscation.yaml`.
+
+Production: push to `master` → `.github/workflows/deploy.yml` (vet, short tests, build) sends the binary over SSH; the server side installs it, restarts the service and rolls back if `/health` fails. Host and key are repository secrets (`DEPLOY_HOST`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`).
