@@ -1,0 +1,40 @@
+# Personal data paths by object_type, masked in versions of obfuscated subjects
+# (POST /api/v1/subjects/{uuid}/obfuscate) and in their later versions on ingest.
+# header: attribute names; tables: section -> columns, "*" = every column but LineNumber.
+# A reference keeps type and uuid, its presentation becomes the mask; strings
+# and numbers become the mask; empty strings, null and booleans stay.
+# Справочник.Товары holds no personal data and has no rule.
+rules:
+  Документ.РасходнаяНакладная:
+    header: [Контрагент, Договор, Получил, ПримечаниеДокумента, ДоставкаАдрес]
+    tables:
+      ДополнительнаяИнформация: [Значение]
+
+  Документ.КассовыйОрдер:
+    header: [Аналитика, ПримечаниеДокумента]
+    tables:
+      ДанныеНеРаспознаныхПлатежей: [НазначениеПлатежа, НаименованиеПлательщика, ЭДРПУО, IBAN]
+
+  Справочник.Контрагенты:
+    header:
+      - Наименование
+      - ПолноеНаименование
+      - КонтактноеЛицо
+      - Адрес
+      - ПочтовыйАдрес
+      - Телефон
+      - Телеграм
+      - ДеньРождения
+      - ИНН
+      - ЕДРПОУ
+      - НомерСвидетельства
+      - СтрокаПоискаДопТелефоны
+      - Примечание
+      - InvoiceDetails
+      - ОсновнаяБанковскаяКарта
+      - ОсновнойРасчетныйСчет
+      - НаименованиеСалона
+      - _СтарыйИНН_ДоОбновления_20261111_Удалить
+    tables:
+      ДополнительныеТелефоны: ["*"]
+      Дубликаты: [Контрагент]

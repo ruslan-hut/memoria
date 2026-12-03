@@ -31,6 +31,11 @@ versions:
   retention_days: 180
   max_batch: 500
 
+obfuscation:
+  mask: "***"
+  # rules by object_type; the same file is copied into the image
+  rules_file: config/obfuscation.yaml
+
 log:
   level: info
   format: text

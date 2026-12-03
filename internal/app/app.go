@@ -17,8 +17,10 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/readpref"
 
 	"github.com/ruslan/memoria/internal/config"
+	"github.com/ruslan/memoria/internal/domain"
 	httphandler "github.com/ruslan/memoria/internal/handler/http"
 	"github.com/ruslan/memoria/internal/repository/mongodb"
+	"github.com/ruslan/memoria/internal/versioning"
 )
 
 type App struct {
@@ -45,9 +47,11 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		return nil, fmt.Errorf("indexes: %w", err)
 	}
 
+	svc := versioning.New(versions, mongodb.NewSubjectRepository(db), domain.NewMasker(cfg.Obfuscation.Mask, cfg.Obfuscation.Rules), logger)
+
 	router := httphandler.NewRouter(httphandler.RouterDeps{
 		Keys:     httphandler.NewKeyStore(cfg.Auth.APIKeys, cfg.Auth.ObfuscateKeys),
-		Versions: httphandler.NewVersionsHandler(versions, cfg.Versions.MaxBatch, logger),
+		Versions: httphandler.NewVersionsHandler(svc, cfg.Versions.MaxBatch, cfg.Versions.RetentionDays, logger),
 		Ping: func(ctx context.Context) error {
 			return client.Ping(ctx, readpref.Primary())
 		},
@@ -78,7 +82,8 @@ func (a *App) Run(ctx context.Context) error {
 		a.logger.Info("memoria started",
 			slog.String("addr", a.httpServer.Addr),
 			slog.String("env", a.cfg.App.Environment),
-			slog.Int("retention_days", a.cfg.Versions.RetentionDays))
+			slog.Int("retention_days", a.cfg.Versions.RetentionDays),
+			slog.Int("mask_rules", len(a.cfg.Obfuscation.Rules)))
 		if err := a.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

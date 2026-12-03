@@ -4,18 +4,23 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/ilyakaznacheev/cleanenv"
+	"gopkg.in/yaml.v3"
+
+	"github.com/ruslan/memoria/internal/domain"
 )
 
 type Config struct {
-	App      AppConfig      `yaml:"app"`
-	HTTP     HTTPConfig     `yaml:"http"`
-	MongoDB  MongoDBConfig  `yaml:"mongodb"`
-	Auth     AuthConfig     `yaml:"auth"`
-	Versions VersionsConfig `yaml:"versions"`
-	Log      LogConfig      `yaml:"log"`
+	App         AppConfig         `yaml:"app"`
+	HTTP        HTTPConfig        `yaml:"http"`
+	MongoDB     MongoDBConfig     `yaml:"mongodb"`
+	Auth        AuthConfig        `yaml:"auth"`
+	Versions    VersionsConfig    `yaml:"versions"`
+	Obfuscation ObfuscationConfig `yaml:"obfuscation"`
+	Log         LogConfig         `yaml:"log"`
 }
 
 type AppConfig struct {
@@ -60,6 +65,44 @@ type VersionsConfig struct {
 	MaxBatch int `yaml:"max_batch" env:"VERSIONS_MAX_BATCH" env-default:"500"`
 }
 
+// ObfuscationConfig points to the mask rules. Rules live in their own file so
+// that the same file serves development and the container image, which gets
+// no other config file (keys come from env there).
+type ObfuscationConfig struct {
+	// Mask replaces strings and reference presentations.
+	Mask string `yaml:"mask" env:"OBFUSCATION_MASK" env-default:"***"`
+	// RulesFile is the YAML file with rules by object_type.
+	RulesFile string `yaml:"rules_file" env:"OBFUSCATION_RULES_FILE" env-default:"config/obfuscation.yaml"`
+	// Rules are loaded from RulesFile.
+	Rules map[string]domain.MaskRule `yaml:"-"`
+}
+
+type rulesFile struct {
+	Rules map[string]domain.MaskRule `yaml:"rules"`
+}
+
+// LoadRules reads mask rules. The file is required: without it obfuscation
+// would register subjects and silently mask nothing.
+func LoadRules(path string) (map[string]domain.MaskRule, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("obfuscation rules: %w", err)
+	}
+	var f rulesFile
+	if err := yaml.Unmarshal(data, &f); err != nil {
+		return nil, fmt.Errorf("obfuscation rules %s: %w", path, err)
+	}
+	for objectType, rule := range f.Rules {
+		if _, err := domain.ObjectClass(objectType); err != nil {
+			return nil, fmt.Errorf("obfuscation rules %s: %w", path, err)
+		}
+		if len(rule.Header) == 0 && len(rule.Tables) == 0 {
+			return nil, fmt.Errorf("obfuscation rules %s: %s has no header or tables", path, objectType)
+		}
+	}
+	return f.Rules, nil
+}
+
 type LogConfig struct {
 	Level  string `yaml:"level" env:"LOG_LEVEL" env-default:"info"`
 	Format string `yaml:"format" env:"LOG_FORMAT" env-default:"text"`
@@ -82,6 +125,12 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 
+	rules, err := LoadRules(cfg.Obfuscation.RulesFile)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Obfuscation.Rules = rules
+
 	return &cfg, nil
 }
 
@@ -94,6 +143,14 @@ func (c *Config) Validate() error {
 	}
 	if c.Versions.MaxBatch <= 0 {
 		return fmt.Errorf("versions.max_batch must be positive, got %d", c.Versions.MaxBatch)
+	}
+	if c.Obfuscation.Mask == "" {
+		return errors.New("obfuscation.mask is empty")
+	}
+	for _, k := range nonEmpty(c.Auth.ObfuscateKeys) {
+		if slices.Contains(c.Auth.APIKeys, k) {
+			return errors.New("auth: an obfuscate key is also an api key; the exchange driver key must not grant subjects:obfuscate")
+		}
 	}
 	return nil
 }

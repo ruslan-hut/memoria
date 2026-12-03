@@ -27,5 +27,19 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # integration tests: make test-mongo-up; data lives in tmpfs
+  mongodb-test:
+    image: mongo:7.0
+    profiles: [test]
+    ports:
+      - "127.0.0.1:27018:27017"
+    tmpfs:
+      - /data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
 volumes:
   mongodb_data:

@@ -1,4 +1,4 @@
-.PHONY: build run test vet lint deps docker-up docker-down docker-logs
+.PHONY: build run test test-short test-mongo-up test-mongo-down vet lint deps docker-up docker-down docker-logs
 
 BINARY_NAME=server
 BUILD_DIR=./bin
@@ -10,8 +10,18 @@ build:
 run:
 	@go run $(MAIN_PATH)
 
+# integration tests need MongoDB: make test-mongo-up (or MEMORIA_TEST_MONGODB_URI)
 test:
-	@go test ./...
+	@go test -race ./...
+
+test-short:
+	@go test -race -short ./...
+
+test-mongo-up:
+	@docker compose --profile test up -d --wait mongodb-test
+
+test-mongo-down:
+	@docker compose --profile test rm -sf mongodb-test
 
 vet:
 	@go vet ./...

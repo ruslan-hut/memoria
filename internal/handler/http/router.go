@@ -36,11 +36,16 @@ func NewRouter(d RouterDeps) http.Handler {
 
 		r.With(d.Keys.Require(ScopeVersionsWrite)).Post("/versions", d.Versions.Ingest)
 
-		r.Route("/documents/{docType}/{docUUID}/versions", func(r chi.Router) {
+		r.Route("/objects/{objectType}/{objectUUID}", func(r chi.Router) {
 			r.Use(d.Keys.Require(ScopeVersionsRead))
-			r.Get("/", d.Versions.List)
-			r.Get("/{versionID}", d.Versions.Get)
+			r.Get("/versions", d.Versions.List)
+			r.Get("/versions/{versionID}", d.Versions.Get)
+			r.Get("/diff", d.Versions.Diff)
 		})
+
+		r.With(d.Keys.Require(ScopeVersionsRead)).Get("/stats", d.Versions.Stats)
+
+		r.With(d.Keys.Require(ScopeSubjectsObfuscate)).Post("/subjects/{subjectUUID}/obfuscate", d.Versions.Obfuscate)
 	})
 
 	return r

@@ -1,6 +1,6 @@
 # memoria
 
-Хранилище версий документов 1С (Go + MongoDB). Контракт — [docs/api.md](docs/api.md), контекст — [CLAUDE.md](CLAUDE.md).
+Хранилище версий объектов 1С — документов и справочников (Go + MongoDB). Контракт — [docs/api.md](docs/api.md), контекст — [CLAUDE.md](CLAUDE.md).
 
 ```bash
 make docker-up
@@ -8,3 +8,13 @@ curl -s localhost:8080/health
 ```
 
 Конфиг — `config/config.yaml` (разработка) или переменные окружения (`MONGODB_URI`, `API_KEYS`, `OBFUSCATE_KEYS`, `VERSIONS_RETENTION_DAYS`, …; полный список — `internal/config/config.go`).
+
+Правила маскирования ПД — `config/obfuscation.yaml`.
+
+Тесты — на реальной MongoDB:
+
+```bash
+make test-mongo-up   # mongo:7.0 на 127.0.0.1:27018, данные в tmpfs
+make vet test        # go test -race ./...
+make test-short      # без MongoDB
+```

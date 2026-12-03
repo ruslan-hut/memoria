@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**memoria** — Go service that stores versions of 1C:Enterprise documents. The 1C configuration «ПростойУчетRiorNails» (`~/projects/rior-cf`) captures every content-changing write of a document inside the write transaction, queues it, and its exchange driver `Site_Versions` pushes batches here. The 1C «История версий» form reads versions back through the same API. There is no web UI: access control stays in 1C.
+**memoria** — Go service that stores versions of 1C:Enterprise objects (documents and catalog items: `Документ.РасходнаяНакладная`, `Документ.КассовыйОрдер`, `Справочник.Товары`, `Справочник.Контрагенты`). The 1C configuration «ПростойУчетRiorNails» (`~/projects/rior-cf`) captures every content-changing write of an object inside the write transaction, queues it, and its exchange driver `Site_Versions` pushes batches here. The 1C «История версий» form reads versions back through the same API. There is no web UI: access control stays in 1C.
 
 Task plan and all design decisions: `~/projects/rior-cf/tasks/document_versions/План_задачи.md`. API contract: `docs/api.md` — keep it in sync with handlers.
 
@@ -13,22 +13,26 @@ Task plan and all design decisions: `~/projects/rior-cf/tasks/document_versions/
 ```bash
 make build    # ./bin/server
 make run      # go run, reads config/config.yaml
-make test     # go test ./...
+make test     # go test -race ./... — needs MongoDB: make test-mongo-up (127.0.0.1:27018)
+make test-short   # unit tests only
 make vet
 make docker-up / docker-down / docker-logs   # server + MongoDB 7
 ```
 
-Single test: `go test ./internal/handler/http -run TestIngest -v`.
+Single test: `go test ./internal/handler/http -run TestIngest -v`. Integration tests use `MEMORIA_TEST_MONGODB_URI` (default `mongodb://localhost:27018`), each in its own throwaway database; port 27017 is taken by other local stacks.
 
 ## Layout
 
 ```
 cmd/server/                 entrypoint (-conf path, default config/config.yaml)
-internal/config/            YAML + env (cleanenv); a missing file means env only
-internal/domain/            Version model and validation
-internal/repository/mongodb/ versions collection, indexes, TTL
+internal/config/            YAML + env (cleanenv); a missing file means env only; mask rules file
+internal/domain/            Version model, object types, ordered Body, Diff, Masker
+internal/versioning/        service: ingest with masking by registry, diff, stats, obfuscate
+internal/repository/mongodb/ versions (indexes, TTL, mask sweep, stats), subjects registry
 internal/handler/http/      chi router, API key auth, handlers
+internal/mongotest/         throwaway database on a real MongoDB for integration tests
 internal/app/               wiring and graceful shutdown
+config/obfuscation.yaml     PII paths by object_type; copied into the image
 docs/api.md                 API contract for the 1C side
 ```
 
@@ -36,13 +40,17 @@ docs/api.md                 API contract for the 1C side
 
 - **Idempotency by `version_id`.** Ingest inserts unordered; duplicate-key errors mean "already stored" and count as accepted. Any other write error fails the whole request with 503 so 1C resends the batch.
 - **Order by `write_seq`, never by arrival time.** Batches may arrive out of order.
-- **The service does not interpret document bodies.** `header`/`tables` are opaque JSON objects stored as `bson.D` to keep attribute order. Names are 1C metadata names in Cyrillic.
+- **The service does not interpret object bodies** beyond masking and diff. `header`/`tables` are `domain.Body` (an ordered `bson.D`), parsed by our own decoder, not ExtJSON, to keep attribute order. Names are 1C metadata names in Cyrillic.
+- **`object_type` is `Класс.Имя`** (`Документ.…` / `Справочник.…`), the same string as `type` of a reference. Catalogs accept only `write`/`delete`.
+- **References compare by `type` + `uuid`** in diff; the presentation is export-time and may be masked.
 - **Address versions by `version_id`.** `n` in lists shifts when TTL removes old versions.
 - **TTL = `versions.retention_days`** on `written_at`, re-applied with `collMod` at every startup. Retention is configured here only; 1C does not know it.
-- **Key separation.** `api_keys` → `versions:write` + `versions:read`; `obfuscate_keys` → `subjects:obfuscate` only. The obfuscation key must never be the key the exchange driver sends.
+- **Key separation.** `api_keys` → `versions:write` + `versions:read`; `obfuscate_keys` → `subjects:obfuscate` only. The obfuscation key must never be the key the exchange driver sends; config validation refuses a key in both lists.
+- **Masking on ingest has two passes**: before insert (registry lookup) and after insert over the batch ids with `obfuscated != true` — it catches a subject registered mid-batch and a resent duplicate stored before registration. Don't drop the second pass.
+- **Mask rules are config** (`config/obfuscation.yaml`), not code. The rules file is required; a version whose type has no rule is counted in `versions_without_rule`.
 - **Validation errors are per version** (`rejected[]` with index and field names); a bad snapshot must not block the rest of the batch.
 - Personal data lives in `header`/`tables` (contractor presentation, `ДополнительнаяИнформация`, addresses). Do not log bodies.
 
-## Not implemented yet
+## Deployment
 
-`diff`, subject obfuscation (with a registry that masks future versions on ingest), `stats` — see "Запланировано" in `docs/api.md` and раздел 4 of the task plan. Repository code has no integration tests against a real MongoDB yet.
+Docker image: it gets no `config.yaml` (dev keys never ship) — env only, plus `config/obfuscation.yaml`.

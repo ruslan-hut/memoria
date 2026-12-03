@@ -2,7 +2,6 @@ package mongodb
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -22,8 +21,8 @@ const (
 
 type versionDoc struct {
 	VersionID     string     `bson:"version_id"`
-	DocType       string     `bson:"doc_type"`
-	DocUUID       string     `bson:"doc_uuid"`
+	ObjectType    string     `bson:"object_type"`
+	ObjectUUID    string     `bson:"object_uuid"`
 	WrittenAt     time.Time  `bson:"written_at"`
 	WriteSeq      int64      `bson:"write_seq"`
 	User          userDoc    `bson:"user"`
@@ -34,8 +33,9 @@ type versionDoc struct {
 	Deleted       bool       `bson:"deleted"`
 	Subjects      []string   `bson:"subjects,omitempty"`
 	Metrics       metricsDoc `bson:"metrics"`
-	Header        bson.D     `bson:"header,omitempty"`
-	Tables        bson.D     `bson:"tables,omitempty"`
+	Header        *bson.D    `bson:"header,omitempty"`
+	Tables        *bson.D    `bson:"tables,omitempty"`
+	Obfuscated    bool       `bson:"obfuscated,omitempty"`
 	ReceivedAt    time.Time  `bson:"received_at"`
 }
 
@@ -50,10 +50,12 @@ type metricsDoc struct {
 	JSONBytes int64 `bson:"json_bytes"`
 }
 
+// VersionRepository stores versions in the versions collection.
 type VersionRepository struct {
 	coll *mongo.Collection
 }
 
+// NewVersionRepository returns the repository of the versions collection.
 func NewVersionRepository(db *mongo.Database) *VersionRepository {
 	return &VersionRepository{coll: db.Collection(versionsCollection)}
 }
@@ -64,7 +66,7 @@ func NewVersionRepository(db *mongo.Database) *VersionRepository {
 func (r *VersionRepository) EnsureIndexes(ctx context.Context, retention time.Duration) error {
 	models := []mongo.IndexModel{
 		{Keys: bson.D{{Key: "version_id", Value: 1}}, Options: options.Index().SetName("version_id_unique").SetUnique(true)},
-		{Keys: bson.D{{Key: "doc_type", Value: 1}, {Key: "doc_uuid", Value: 1}, {Key: "write_seq", Value: 1}}, Options: options.Index().SetName("document_order")},
+		{Keys: bson.D{{Key: "object_type", Value: 1}, {Key: "object_uuid", Value: 1}, {Key: "write_seq", Value: 1}}, Options: options.Index().SetName("object_order")},
 		{Keys: bson.D{{Key: "subjects", Value: 1}}, Options: options.Index().SetName("subjects").SetSparse(true)},
 	}
 	if _, err := r.coll.Indexes().CreateMany(ctx, models); err != nil {
@@ -137,11 +139,7 @@ func (r *VersionRepository) InsertMany(ctx context.Context, versions []domain.Ve
 
 	docs := make([]any, 0, len(versions))
 	for i := range versions {
-		doc, err := toDoc(&versions[i])
-		if err != nil {
-			return nil, fmt.Errorf("version %s: %w", versions[i].VersionID, err)
-		}
-		docs = append(docs, doc)
+		docs = append(docs, toDoc(&versions[i]))
 	}
 
 	_, err := r.coll.InsertMany(ctx, docs, options.InsertMany().SetOrdered(false))
@@ -168,15 +166,15 @@ func (r *VersionRepository) InsertMany(ctx context.Context, versions []domain.Ve
 	return stored, nil
 }
 
-// ListByDocument returns version summaries ordered by write_seq. N is the
+// ListByObject returns version summaries ordered by write_seq. N is the
 // position in the current list; it shifts when the oldest versions expire, so
 // clients address a version by version_id.
-func (r *VersionRepository) ListByDocument(ctx context.Context, docType, docUUID string) ([]domain.VersionSummary, error) {
+func (r *VersionRepository) ListByObject(ctx context.Context, objectType, objectUUID string) ([]domain.VersionSummary, error) {
 	opts := options.Find().
 		SetSort(bson.D{{Key: "write_seq", Value: 1}}).
 		SetProjection(bson.D{{Key: "header", Value: 0}, {Key: "tables", Value: 0}})
 
-	cursor, err := r.coll.Find(ctx, bson.D{{Key: "doc_type", Value: docType}, {Key: "doc_uuid", Value: docUUID}}, opts)
+	cursor, err := r.coll.Find(ctx, bson.D{{Key: "object_type", Value: objectType}, {Key: "object_uuid", Value: objectUUID}}, opts)
 	if err != nil {
 		return nil, fmt.Errorf("find versions: %w", err)
 	}
@@ -189,25 +187,27 @@ func (r *VersionRepository) ListByDocument(ctx context.Context, docType, docUUID
 			return nil, fmt.Errorf("decode version: %w", err)
 		}
 		summaries = append(summaries, domain.VersionSummary{
-			N:         len(summaries) + 1,
-			VersionID: doc.VersionID,
-			WrittenAt: doc.WrittenAt,
-			WriteSeq:  doc.WriteSeq,
-			User:      domain.User{UUID: doc.User.UUID, Name: doc.User.Name},
-			Source:    doc.Source,
-			WriteMode: doc.WriteMode,
-			Hash:      doc.Hash,
-			Deleted:   doc.Deleted,
+			N:          len(summaries) + 1,
+			VersionID:  doc.VersionID,
+			WrittenAt:  doc.WrittenAt,
+			WriteSeq:   doc.WriteSeq,
+			User:       domain.User{UUID: doc.User.UUID, Name: doc.User.Name},
+			Source:     doc.Source,
+			WriteMode:  doc.WriteMode,
+			Hash:       doc.Hash,
+			Deleted:    doc.Deleted,
+			Obfuscated: doc.Obfuscated,
 		})
 	}
 
 	return summaries, cursor.Err()
 }
 
-func (r *VersionRepository) Get(ctx context.Context, docType, docUUID, versionID string) (*domain.Version, error) {
+// Get returns one version of an object or domain.ErrVersionNotFound.
+func (r *VersionRepository) Get(ctx context.Context, objectType, objectUUID, versionID string) (*domain.Version, error) {
 	filter := bson.D{
-		{Key: "doc_type", Value: docType},
-		{Key: "doc_uuid", Value: docUUID},
+		{Key: "object_type", Value: objectType},
+		{Key: "object_uuid", Value: objectUUID},
 		{Key: "version_id", Value: versionID},
 	}
 
@@ -220,23 +220,14 @@ func (r *VersionRepository) Get(ctx context.Context, docType, docUUID, versionID
 		return nil, fmt.Errorf("find version: %w", err)
 	}
 
-	return fromDoc(&doc)
+	return fromDoc(&doc), nil
 }
 
-func toDoc(v *domain.Version) (*versionDoc, error) {
-	header, err := objectToBSON(v.Header)
-	if err != nil {
-		return nil, fmt.Errorf("header: %w", err)
-	}
-	tables, err := objectToBSON(v.Tables)
-	if err != nil {
-		return nil, fmt.Errorf("tables: %w", err)
-	}
-
+func toDoc(v *domain.Version) *versionDoc {
 	return &versionDoc{
 		VersionID:     v.VersionID,
-		DocType:       v.DocType,
-		DocUUID:       v.DocUUID,
+		ObjectType:    v.ObjectType,
+		ObjectUUID:    v.ObjectUUID,
 		WrittenAt:     v.WrittenAt.UTC(),
 		WriteSeq:      v.WriteSeq,
 		User:          userDoc{UUID: v.User.UUID, Name: v.User.Name},
@@ -247,26 +238,18 @@ func toDoc(v *domain.Version) (*versionDoc, error) {
 		Deleted:       v.Deleted,
 		Subjects:      v.Subjects,
 		Metrics:       metricsDoc(v.Metrics),
-		Header:        header,
-		Tables:        tables,
+		Header:        bodyToBSON(v.Header),
+		Tables:        bodyToBSON(v.Tables),
+		Obfuscated:    v.Obfuscated,
 		ReceivedAt:    v.ReceivedAt.UTC(),
-	}, nil
+	}
 }
 
-func fromDoc(doc *versionDoc) (*domain.Version, error) {
-	header, err := bsonToObject(doc.Header)
-	if err != nil {
-		return nil, fmt.Errorf("header: %w", err)
-	}
-	tables, err := bsonToObject(doc.Tables)
-	if err != nil {
-		return nil, fmt.Errorf("tables: %w", err)
-	}
-
+func fromDoc(doc *versionDoc) *domain.Version {
 	return &domain.Version{
 		VersionID:     doc.VersionID,
-		DocType:       doc.DocType,
-		DocUUID:       doc.DocUUID,
+		ObjectType:    doc.ObjectType,
+		ObjectUUID:    doc.ObjectUUID,
 		WrittenAt:     doc.WrittenAt,
 		WriteSeq:      doc.WriteSeq,
 		User:          domain.User{UUID: doc.User.UUID, Name: doc.User.Name},
@@ -277,32 +260,102 @@ func fromDoc(doc *versionDoc) (*domain.Version, error) {
 		Deleted:       doc.Deleted,
 		Subjects:      doc.Subjects,
 		Metrics:       domain.Metrics(doc.Metrics),
-		Header:        header,
-		Tables:        tables,
+		Header:        bsonToBody(doc.Header),
+		Tables:        bsonToBody(doc.Tables),
+		Obfuscated:    doc.Obfuscated,
 		ReceivedAt:    doc.ReceivedAt,
-	}, nil
+	}
 }
 
-// objectToBSON keeps attribute order: bson.D preserves the key order of the
-// JSON object, a map would not.
-func objectToBSON(raw json.RawMessage) (bson.D, error) {
-	if len(raw) == 0 {
-		return nil, nil
+// bodyToBSON keeps attribute order: domain.Body is a bson.D.
+func bodyToBSON(b *domain.Body) *bson.D {
+	if b == nil {
+		return nil
 	}
-	var d bson.D
-	if err := bson.UnmarshalExtJSON(raw, false, &d); err != nil {
-		return nil, err
-	}
-	return d, nil
+	d := bson.D(*b)
+	return &d
 }
 
-func bsonToObject(d bson.D) (json.RawMessage, error) {
+func bsonToBody(d *bson.D) *domain.Body {
 	if d == nil {
-		return nil, nil
+		return nil
 	}
-	out, err := bson.MarshalExtJSON(d, false, false)
+	b := domain.Body(*d)
+	return &b
+}
+
+const maskWriteBatch = 500
+
+// Mask runs apply over the versions selected by q and writes back the bodies
+// of those apply masked. apply reports false when the object type has no
+// rule; such versions are counted and left as they are.
+func (r *VersionRepository) Mask(ctx context.Context, q domain.MaskQuery, apply func(*domain.Version) bool) (domain.MaskResult, error) {
+	var res domain.MaskResult
+	if len(q.Subjects) == 0 {
+		return res, errors.New("mask: subjects required")
+	}
+
+	filter := bson.D{{Key: "subjects", Value: bson.D{{Key: "$in", Value: q.Subjects}}}}
+	if len(q.VersionIDs) > 0 {
+		filter = append(filter, bson.E{Key: "version_id", Value: bson.D{{Key: "$in", Value: q.VersionIDs}}})
+	}
+	if q.OnlyUnmasked {
+		filter = append(filter, bson.E{Key: "obfuscated", Value: bson.D{{Key: "$ne", Value: true}}})
+	}
+
+	cursor, err := r.coll.Find(ctx, filter)
 	if err != nil {
-		return nil, err
+		return res, fmt.Errorf("find versions to mask: %w", err)
 	}
-	return out, nil
+	defer cursor.Close(ctx)
+
+	var models []mongo.WriteModel
+	flush := func() error {
+		if len(models) == 0 {
+			return nil
+		}
+		if _, err := r.coll.BulkWrite(ctx, models, options.BulkWrite().SetOrdered(false)); err != nil {
+			return fmt.Errorf("write masked versions: %w", err)
+		}
+		models = models[:0]
+		return nil
+	}
+
+	for cursor.Next(ctx) {
+		var doc versionDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return res, fmt.Errorf("decode version: %w", err)
+		}
+		res.Found++
+
+		v := fromDoc(&doc)
+		if !apply(v) {
+			res.WithoutRule++
+			continue
+		}
+		res.Masked++
+
+		masked := toDoc(v)
+		set := bson.D{{Key: "obfuscated", Value: true}}
+		if masked.Header != nil {
+			set = append(set, bson.E{Key: "header", Value: masked.Header})
+		}
+		if masked.Tables != nil {
+			set = append(set, bson.E{Key: "tables", Value: masked.Tables})
+		}
+		models = append(models, mongo.NewUpdateOneModel().
+			SetFilter(bson.D{{Key: "version_id", Value: doc.VersionID}}).
+			SetUpdate(bson.D{{Key: "$set", Value: set}}))
+
+		if len(models) >= maskWriteBatch {
+			if err := flush(); err != nil {
+				return res, err
+			}
+		}
+	}
+	if err := cursor.Err(); err != nil {
+		return res, fmt.Errorf("read versions to mask: %w", err)
+	}
+
+	return res, flush()
 }
