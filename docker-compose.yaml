@@ -10,6 +10,9 @@ services:
       - OBFUSCATE_KEYS=dev-obfuscate-key
       - VERSIONS_RETENTION_DAYS=${VERSIONS_RETENTION_DAYS:-180}
       - LOG_LEVEL=debug
+    # real rules live outside this repo; mount them instead of the example
+    volumes:
+      - ${OBFUSCATION_RULES:-./config/obfuscation.example.yaml}:/etc/memoria/obfuscation.yaml:ro
     depends_on:
       mongodb:
         condition: service_healthy

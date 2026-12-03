@@ -1,0 +1,32 @@
+# Example mask rules. Attribute names are generic: write the real ones of your
+# 1C configuration into a file outside this repository and point the service to
+# it (obfuscation.rules_file / OBFUSCATION_RULES_FILE; the image default is
+# /etc/memoria/obfuscation.yaml, mounted from the host). Without the file the
+# service does not start.
+#
+# Format:
+#   rules:
+#     <object_type>:          Класс.Имя, the same string as "type" of a reference
+#       header: [attributes]  header attributes to mask
+#       tables:               tabular section -> columns; "*" = every column but LineNumber
+#
+# Masking applies to versions whose subjects include an obfuscated subject
+# (POST /api/v1/subjects/{uuid}/obfuscate) and to their later versions on ingest.
+# A reference keeps type and uuid, its presentation becomes the mask; strings
+# and numbers become the mask; empty strings, null and booleans stay.
+# A type without personal data needs no rule.
+rules:
+  Документ.Накладная:
+    header: [Контрагент, Договор, Получатель, АдресДоставки, Комментарий]
+    tables:
+      ДополнительнаяИнформация: [Значение]
+
+  Документ.КассовыйОрдер:
+    header: [Контрагент, Комментарий]
+    tables:
+      РасшифровкаПлатежа: [Плательщик, НазначениеПлатежа, IBAN]
+
+  Справочник.Контрагенты:
+    header: [ПолноеНаименование, КонтактноеЛицо, Телефон, Адрес, ИНН, ДатаРождения]
+    tables:
+      КонтактнаяИнформация: ["*"]

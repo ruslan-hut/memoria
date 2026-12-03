@@ -6,3 +6,4 @@ coverage.html
 .DS_Store
 .idea/
 config/config.local.yaml
+config/obfuscation.yaml

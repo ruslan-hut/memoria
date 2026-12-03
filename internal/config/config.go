@@ -65,14 +65,15 @@ type VersionsConfig struct {
 	MaxBatch int `yaml:"max_batch" env:"VERSIONS_MAX_BATCH" env-default:"500"`
 }
 
-// ObfuscationConfig points to the mask rules. Rules live in their own file so
-// that the same file serves development and the container image, which gets
-// no other config file (keys come from env there).
+// ObfuscationConfig points to the mask rules. Rules name attributes of a
+// particular 1C configuration, so they live outside the repository: the image
+// expects the file mounted at the default path, and the repository ships only
+// config/obfuscation.example.yaml.
 type ObfuscationConfig struct {
 	// Mask replaces strings and reference presentations.
 	Mask string `yaml:"mask" env:"OBFUSCATION_MASK" env-default:"***"`
 	// RulesFile is the YAML file with rules by object_type.
-	RulesFile string `yaml:"rules_file" env:"OBFUSCATION_RULES_FILE" env-default:"config/obfuscation.yaml"`
+	RulesFile string `yaml:"rules_file" env:"OBFUSCATION_RULES_FILE" env-default:"/etc/memoria/obfuscation.yaml"`
 	// Rules are loaded from RulesFile.
 	Rules map[string]domain.MaskRule `yaml:"-"`
 }
@@ -86,7 +87,7 @@ type rulesFile struct {
 func LoadRules(path string) (map[string]domain.MaskRule, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("obfuscation rules: %w", err)
+		return nil, fmt.Errorf("obfuscation rules (obfuscation.rules_file / OBFUSCATION_RULES_FILE): %w", err)
 	}
 	var f rulesFile
 	if err := yaml.Unmarshal(data, &f); err != nil {

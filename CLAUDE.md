@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**memoria** — Go service that stores versions of 1C:Enterprise objects (documents and catalog items: `Документ.РасходнаяНакладная`, `Документ.КассовыйОрдер`, `Справочник.Товары`, `Справочник.Контрагенты`). The client 1C configuration captures every content-changing write of an object inside the write transaction, queues it, and its exchange driver `Site_Versions` pushes batches here. The 1C «История версий» form reads versions back through the same API. There is no web UI: access control stays in 1C.
+**memoria** — Go service that stores versions of 1C:Enterprise objects (documents and catalog items: `Документ.РасходнаяНакладная`, `Документ.КассовыйОрдер`, `Справочник.Товары`, `Справочник.Контрагенты`). The client 1C configuration captures every content-changing write of an object inside the write transaction, queues it, and its exchange driver pushes batches here. The 1C «История версий» form reads versions back through the same API. There is no web UI: access control stays in 1C.
 
 API contract: `docs/api.md` — keep it in sync with handlers.
 
@@ -32,7 +32,8 @@ internal/repository/mongodb/ versions (indexes, TTL, mask sweep, stats), subject
 internal/handler/http/      chi router, API key auth, handlers
 internal/mongotest/         throwaway database on a real MongoDB for integration tests
 internal/app/               wiring and graceful shutdown
-config/obfuscation.yaml     PII paths by object_type; copied into the image
+config/obfuscation.example.yaml  example mask rules, generic names; real rules live outside the repo
+internal/config/testdata/   generic rules fixture for tests
 docs/api.md                 API contract for the 1C side
 ```
 
@@ -47,10 +48,10 @@ docs/api.md                 API contract for the 1C side
 - **TTL = `versions.retention_days`** on `written_at`, re-applied with `collMod` at every startup. Retention is configured here only; 1C does not know it.
 - **Key separation.** `api_keys` → `versions:write` + `versions:read`; `obfuscate_keys` → `subjects:obfuscate` only. The obfuscation key must never be the key the exchange driver sends; config validation refuses a key in both lists.
 - **Masking on ingest has two passes**: before insert (registry lookup) and after insert over the batch ids with `obfuscated != true` — it catches a subject registered mid-batch and a resent duplicate stored before registration. Don't drop the second pass.
-- **Mask rules are config** (`config/obfuscation.yaml`), not code. The rules file is required; a version whose type has no rule is counted in `versions_without_rule`.
+- **Mask rules are config**, not code, and **not in this repo**: it is public, real attribute names of a client configuration must not be committed. The repo has only `config/obfuscation.example.yaml`; tests use `internal/config/testdata/obfuscation.yaml`. Path: `obfuscation.rules_file` / `OBFUSCATION_RULES_FILE`, image default `/etc/memoria/obfuscation.yaml` (mounted). The file is required — the server refuses to start without it; a version whose type has no rule is counted in `versions_without_rule`.
 - **Validation errors are per version** (`rejected[]` with index and field names); a bad snapshot must not block the rest of the batch.
-- Personal data lives in `header`/`tables` (contractor presentation, `ДополнительнаяИнформация`, addresses). Do not log bodies.
+- Personal data lives in `header`/`tables` (contractor presentation, free-form key/value sections, addresses). Do not log bodies.
 
 ## Deployment
 
-Docker image: it gets no `config.yaml` (dev keys never ship) — env only, plus `config/obfuscation.yaml`.
+Docker image: no `config.yaml` (dev keys never ship) and no mask rules — env only, rules mounted at `/etc/memoria/obfuscation.yaml`.

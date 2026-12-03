@@ -33,8 +33,9 @@ versions:
 
 obfuscation:
   mask: "***"
-  # rules by object_type; the same file is copied into the image
-  rules_file: config/obfuscation.yaml
+  # rules by object_type; real rules live outside the repo (OBFUSCATION_RULES_FILE),
+  # the image default is /etc/memoria/obfuscation.yaml
+  rules_file: config/obfuscation.example.yaml
 
 log:
   level: info

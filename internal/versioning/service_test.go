@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	invoice     = "Документ.РасходнаяНакладная"
+	invoice     = "Документ.Накладная"
 	cashOrder   = "Документ.КассовыйОрдер"
 	contractor  = "Справочник.Контрагенты"
-	goods       = "Справочник.Товары"
+	goods       = "Справочник.Номенклатура"
 	objectA     = "8c99a689-05e0-49c4-bdc2-fe16c99a0532"
 	subjectA    = "9ceee8a3-7eb0-44c4-90a0-019d2fba5577"
 	subjectB    = "11111111-1111-4111-8111-111111111111"
@@ -39,8 +39,7 @@ type fixture struct {
 	subjects *mongodb.SubjectRepository
 }
 
-// newFixture uses the rules shipped in config/obfuscation.yaml, so the tests
-// also check that the real rules mask the four object types.
+// newFixture uses the generic rules fixture in internal/config/testdata.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db := mongotest.Database(t)
@@ -48,7 +47,7 @@ func newFixture(t *testing.T) *fixture {
 	if err := versions.EnsureIndexes(context.Background(), 180*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := config.LoadRules("../../config/obfuscation.yaml")
+	rules, err := config.LoadRules("../config/testdata/obfuscation.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,14 +65,14 @@ func snapshot(t *testing.T, n int, objectType string, seq int64, subjects ...str
 	var header, tables string
 	switch objectType {
 	case invoice:
-		header = `{"Номер":"16880","Контрагент":` + ref + `,"Получил":"` + personal + `","ДоставкаАдрес":"Київ, вул. Хрещатик 1","СуммаВзаиморасчетов":100}`
+		header = `{"Номер":"16880","Контрагент":` + ref + `,"Получатель":"` + personal + `","АдресДоставки":"Київ, вул. Хрещатик 1","СуммаДокумента":100}`
 		tables = `{"ДополнительнаяИнформация":[{"LineNumber":1,"Ключ":"phone","Значение":"+380501234567"}],"Товары":[{"LineNumber":1,"Количество":2}]}`
 	case cashOrder:
-		header = `{"Номер":"7","Аналитика":` + ref + `,"Сумма":50}`
-		tables = `{"ДанныеНеРаспознаныхПлатежей":[{"LineNumber":1,"НаименованиеПлательщика":"` + personal + `","IBAN":"UA213223130000026007233566001","Сумма":50}]}`
+		header = `{"Номер":"7","Контрагент":` + ref + `,"Сумма":50}`
+		tables = `{"РасшифровкаПлатежа":[{"LineNumber":1,"Плательщик":"` + personal + `","IBAN":"UA213223130000026007233566001","Сумма":50}]}`
 	case contractor:
-		header = `{"Код":"000123","Наименование":"` + personal + `","Телефон":"+380501234567","НеАктивный":false}`
-		tables = `{"ДополнительныеТелефоны":[{"LineNumber":1,"Телефон":"+48500000000","Примечание":"` + personal + `"}],"Дубликаты":[]}`
+		header = `{"Код":"000123","Наименование":"Квітка","ПолноеНаименование":"` + personal + `","Телефон":"+380501234567","НеАктивный":false}`
+		tables = `{"КонтактнаяИнформация":[{"LineNumber":1,"Телефон":"+48500000000","Примечание":"` + personal + `"}]}`
 	case goods:
 		header = `{"Код":"1","Наименование":"Гель-лак ` + personal + `"}`
 		tables = `{}`
@@ -147,9 +146,9 @@ func TestObfuscateMasksStoredVersionsByType(t *testing.T) {
 		masked     bool
 		mustKeep   []string
 	}{
-		{"invoice", invoice, 1, true, []string{`"uuid":"` + subjectA + `"`, `"Ключ":"phone"`, `"СуммаВзаиморасчетов":100`, `"Количество":2`}},
+		{"invoice", invoice, 1, true, []string{`"uuid":"` + subjectA + `"`, `"Ключ":"phone"`, `"СуммаДокумента":100`, `"Количество":2`}},
 		{"cash order", cashOrder, 2, true, []string{`"uuid":"` + subjectA + `"`, `"Сумма":50`}},
-		{"contractor card", contractor, 3, true, []string{`"Код":"000123"`, `"НеАктивный":false`}},
+		{"contractor card", contractor, 3, true, []string{`"Код":"000123"`, `"Наименование":"Квітка"`, `"НеАктивный":false`}},
 		{"goods without rule", goods, 4, false, nil},
 		{"other subject", invoice, 5, false, nil},
 		{"no subject", invoice, 6, false, nil},
@@ -244,7 +243,7 @@ func TestDiffThroughService(t *testing.T) {
 
 	v1 := snapshot(t, 1, invoice, 1)
 	v2 := snapshot(t, 2, invoice, 2)
-	h, _ := domain.ParseBody([]byte(`{"Номер":"16880","Контрагент":{"type":"Справочник.Контрагенты","uuid":"` + subjectA + `","presentation":"Нова назва"},"Получил":"Петренко","ДоставкаАдрес":"Київ, вул. Хрещатик 1","СуммаВзаиморасчетов":120}`))
+	h, _ := domain.ParseBody([]byte(`{"Номер":"16880","Контрагент":{"type":"Справочник.Контрагенты","uuid":"` + subjectA + `","presentation":"Нова назва"},"Получатель":"Петренко","АдресДоставки":"Київ, вул. Хрещатик 1","СуммаДокумента":120}`))
 	v2.Header = &h
 	if _, err := f.svc.Ingest(ctx, []domain.Version{v1, v2}); err != nil {
 		t.Fatal(err)
@@ -255,7 +254,7 @@ func TestDiffThroughService(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := json.Marshal(d.Header)
-	want := `[{"name":"Получил","change":"changed","from":"` + personal + `","to":"Петренко"},{"name":"СуммаВзаиморасчетов","change":"changed","from":100,"to":120}]`
+	want := `[{"name":"Получатель","change":"changed","from":"` + personal + `","to":"Петренко"},{"name":"СуммаДокумента","change":"changed","from":100,"to":120}]`
 	if string(got) != want {
 		t.Fatalf("header diff\ngot  %s\nwant %s", got, want)
 	}

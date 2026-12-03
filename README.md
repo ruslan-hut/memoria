@@ -9,7 +9,7 @@ curl -s localhost:8080/health
 
 Конфиг — `config/config.yaml` (разработка) или переменные окружения (`MONGODB_URI`, `API_KEYS`, `OBFUSCATE_KEYS`, `VERSIONS_RETENTION_DAYS`, …; полный список — `internal/config/config.go`).
 
-Правила маскирования ПД — `config/obfuscation.yaml`.
+Правила маскирования ПД — отдельный YAML-файл по `object_type`; в репозитории только пример с обобщёнными именами реквизитов: [config/obfuscation.example.yaml](config/obfuscation.example.yaml). Реальный файл хранится вне репозитория, путь — `obfuscation.rules_file` / `OBFUSCATION_RULES_FILE`, в образе по умолчанию `/etc/memoria/obfuscation.yaml` (монтируется снаружи; `docker compose` монтирует пример, другой файл — `OBFUSCATION_RULES=path make docker-up`). Без файла сервис не стартует: иначе обфускация регистрировала бы субъектов и ничего не маскировала.
 
 Тесты — на реальной MongoDB:
 

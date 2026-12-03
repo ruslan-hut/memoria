@@ -3,22 +3,34 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestShippedRules(t *testing.T) {
-	rules, err := LoadRules("../../config/obfuscation.yaml")
-	if err != nil {
-		t.Fatal(err)
+func TestRulesFiles(t *testing.T) {
+	tests := []struct {
+		path  string
+		types []string
+	}{
+		{"testdata/obfuscation.yaml", []string{"Документ.Накладная", "Документ.КассовыйОрдер", "Справочник.Контрагенты"}},
+		{"../../config/obfuscation.example.yaml", []string{"Документ.Накладная", "Документ.КассовыйОрдер", "Справочник.Контрагенты"}},
 	}
-	for _, objectType := range []string{"Документ.РасходнаяНакладная", "Документ.КассовыйОрдер", "Справочник.Контрагенты"} {
-		if _, ok := rules[objectType]; !ok {
-			t.Errorf("no rule for %s", objectType)
-		}
-	}
-	if _, ok := rules["Справочник.Товары"]; ok {
-		t.Error("Справочник.Товары holds no personal data and must have no rule")
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			rules, err := LoadRules(tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, objectType := range tt.types {
+				if _, ok := rules[objectType]; !ok {
+					t.Errorf("no rule for %s", objectType)
+				}
+			}
+			if slices.Contains(rules["Справочник.Контрагенты"].Header, "Наименование") {
+				t.Error("Справочник.Контрагенты: Наименование must not be masked")
+			}
+		})
 	}
 }
 
@@ -28,8 +40,8 @@ func TestLoadRulesRejects(t *testing.T) {
 		content string
 		wantErr string
 	}{
-		{"type without class", "rules:\n  РасходнаяНакладная:\n    header: [Получил]\n", "РасходнаяНакладная"},
-		{"empty rule", "rules:\n  Документ.РасходнаяНакладная: {}\n", "no header or tables"},
+		{"type without class", "rules:\n  Накладная:\n    header: [Получатель]\n", "Накладная"},
+		{"empty rule", "rules:\n  Документ.Накладная: {}\n", "no header or tables"},
 		{"not yaml", "rules: [", "obfuscation rules"},
 	}
 	for _, tt := range tests {
