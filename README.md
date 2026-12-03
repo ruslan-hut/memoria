@@ -18,3 +18,5 @@ make test-mongo-up   # mongo:7.0 на 127.0.0.1:27018, данные в tmpfs
 make vet test        # go test -race ./...
 make test-short      # без MongoDB
 ```
+
+Лицензия — MIT, см. [LICENSE](LICENSE).

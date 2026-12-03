@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**memoria** — Go service that stores versions of 1C:Enterprise objects (documents and catalog items: `Документ.РасходнаяНакладная`, `Документ.КассовыйОрдер`, `Справочник.Товары`, `Справочник.Контрагенты`). The 1C configuration «ПростойУчетRiorNails» (`~/projects/rior-cf`) captures every content-changing write of an object inside the write transaction, queues it, and its exchange driver `Site_Versions` pushes batches here. The 1C «История версий» form reads versions back through the same API. There is no web UI: access control stays in 1C.
+**memoria** — Go service that stores versions of 1C:Enterprise objects (documents and catalog items: `Документ.РасходнаяНакладная`, `Документ.КассовыйОрдер`, `Справочник.Товары`, `Справочник.Контрагенты`). The client 1C configuration captures every content-changing write of an object inside the write transaction, queues it, and its exchange driver `Site_Versions` pushes batches here. The 1C «История версий» form reads versions back through the same API. There is no web UI: access control stays in 1C.
 
-Task plan and all design decisions: `~/projects/rior-cf/tasks/document_versions/План_задачи.md`. API contract: `docs/api.md` — keep it in sync with handlers.
+API contract: `docs/api.md` — keep it in sync with handlers.
 
 ## Commands
 

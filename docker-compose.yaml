@@ -17,7 +17,7 @@ services:
 
   mongodb:
     image: mongo:7.0
-    # port not published: other local stacks (pick) already hold 27017
+    # port not published: 27017 is often taken by other local stacks
     volumes:
       - mongodb_data:/data/db
     healthcheck:
