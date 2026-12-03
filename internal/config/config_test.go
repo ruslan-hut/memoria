@@ -23,11 +23,14 @@ func TestRulesFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, objectType := range tt.types {
-				if _, ok := rules[objectType]; !ok {
+				if _, ok := rules.Mask[objectType]; !ok {
 					t.Errorf("no rule for %s", objectType)
 				}
+				if len(rules.Titles[objectType]) == 0 {
+					t.Errorf("no title rule for %s", objectType)
+				}
 			}
-			if slices.Contains(rules["Справочник.Контрагенты"].Header, "Наименование") {
+			if slices.Contains(rules.Mask["Справочник.Контрагенты"].Header, "Наименование") {
 				t.Error("Справочник.Контрагенты: Наименование must not be masked")
 			}
 		})
@@ -43,6 +46,8 @@ func TestLoadRulesRejects(t *testing.T) {
 		{"type without class", "rules:\n  Накладная:\n    header: [Получатель]\n", "Накладная"},
 		{"empty rule", "rules:\n  Документ.Накладная: {}\n", "no header or tables"},
 		{"not yaml", "rules: [", "obfuscation rules"},
+		{"title type without class", "titles:\n  Накладная: [Номер]\n", "titles"},
+		{"empty title rule", "titles:\n  Документ.Накладная: []\n", "no attributes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

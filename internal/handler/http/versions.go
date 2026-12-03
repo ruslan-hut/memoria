@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,7 @@ type Service interface {
 	Diff(ctx context.Context, objectType, objectUUID, fromID, toID string) (*domain.VersionDiff, error)
 	Stats(ctx context.Context, days int) (*domain.Stats, error)
 	Obfuscate(ctx context.Context, subject string) (*domain.ObfuscationResult, error)
+	Search(ctx context.Context, q domain.SearchQuery) (*domain.SearchPage, error)
 }
 
 // VersionsHandler serves the versions, stats and subjects endpoints.
@@ -206,6 +208,119 @@ func (h *VersionsHandler) Diff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, diff)
+}
+
+const (
+	defaultSearchLimit = 100
+	maxSearchLimit     = 1000
+)
+
+// Search serves versions of all objects for a period, newest first, in pages
+// by cursor.
+func (h *VersionsHandler) Search(w http.ResponseWriter, r *http.Request) {
+	q, err := parseSearchQuery(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_QUERY", err.Error())
+		return
+	}
+
+	page, err := h.svc.Search(r.Context(), q)
+	if err != nil {
+		h.logger.Error("search failed", slog.String("error", err.Error()))
+		writeError(w, http.StatusServiceUnavailable, "STORAGE_UNAVAILABLE", "versions could not be read")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, page)
+}
+
+func parseSearchQuery(v url.Values) (domain.SearchQuery, error) {
+	q := domain.SearchQuery{Limit: defaultSearchLimit}
+
+	from, err := parsePeriodBound(v.Get("from"), false)
+	if err != nil {
+		return q, fmt.Errorf("from: %w", err)
+	}
+	to, err := parsePeriodBound(v.Get("to"), true)
+	if err != nil {
+		return q, fmt.Errorf("to: %w", err)
+	}
+	if !from.Before(to) {
+		return q, errors.New("from must be before to")
+	}
+	q.From, q.To = from, to
+
+	if t := v.Get("object_type"); t != "" {
+		if _, err := domain.ObjectClass(t); err != nil {
+			return q, fmt.Errorf("object_type: %w", err)
+		}
+		q.ObjectType = t
+	}
+	q.Title = strings.TrimSpace(v.Get("title"))
+	for _, p := range []struct {
+		name string
+		dst  *string
+	}{{"user", &q.UserUUID}, {"subject", &q.Subject}} {
+		if s := strings.ToLower(v.Get(p.name)); s != "" {
+			if !domain.IsUUID(s) {
+				return q, fmt.Errorf("%s: must be a UUID", p.name)
+			}
+			*p.dst = s
+		}
+	}
+	if m := v.Get("write_mode"); m != "" {
+		if !domain.IsWriteMode(m) {
+			return q, fmt.Errorf("write_mode: unknown value %q", m)
+		}
+		q.WriteMode = m
+	}
+	if s := v.Get("source"); s != "" {
+		if !domain.IsSource(s) {
+			return q, fmt.Errorf("source: unknown value %q", s)
+		}
+		q.Source = s
+	}
+	if d := v.Get("deleted"); d != "" {
+		b, err := strconv.ParseBool(d)
+		if err != nil {
+			return q, errors.New("deleted: true or false")
+		}
+		q.DeletedOnly = b
+	}
+	if l := v.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > maxSearchLimit {
+			return q, fmt.Errorf("limit: integer from 1 to %d", maxSearchLimit)
+		}
+		q.Limit = n
+	}
+	if c := v.Get("cursor"); c != "" {
+		cur, err := domain.ParseSearchCursor(c)
+		if err != nil {
+			return q, fmt.Errorf("cursor: %w", err)
+		}
+		q.After = cur
+	}
+	return q, nil
+}
+
+// parsePeriodBound reads RFC 3339 with a zone or a UTC date. A date as the
+// end of the period includes the whole day.
+func parsePeriodBound(s string, end bool) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, errors.New("required")
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UTC(), nil
+	}
+	d, err := time.Parse(time.DateOnly, s)
+	if err != nil {
+		return time.Time{}, errors.New("RFC 3339 with a zone or YYYY-MM-DD")
+	}
+	if end {
+		d = d.AddDate(0, 0, 1)
+	}
+	return d, nil
 }
 
 const defaultStatsDays = 30

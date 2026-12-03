@@ -41,7 +41,7 @@ docs/api.md                 API contract for the 1C side
 
 - **Idempotency by `version_id`.** Ingest inserts unordered; duplicate-key errors mean "already stored" and count as accepted. Any other write error fails the whole request with 503 so 1C resends the batch.
 - **Order by `write_seq`, never by arrival time.** Batches may arrive out of order.
-- **The service does not interpret object bodies** beyond masking and diff. `header`/`tables` are `domain.Body` (an ordered `bson.D`), parsed by our own decoder, not ExtJSON, to keep attribute order. Names are 1C metadata names in Cyrillic.
+- **The service does not interpret object bodies** beyond masking, diff and the title. `header`/`tables` are `domain.Body` (an ordered `bson.D`), parsed by our own decoder, not ExtJSON, to keep attribute order. Names are 1C metadata names in Cyrillic.
 - **`object_type` is `Класс.Имя`** (`Документ.…` / `Справочник.…`), the same string as `type` of a reference. Catalogs accept only `write`/`delete`.
 - **References compare by `type` + `uuid`** in diff; the presentation is export-time and may be masked.
 - **Address versions by `version_id`.** `n` in lists shifts when TTL removes old versions.
@@ -49,6 +49,8 @@ docs/api.md                 API contract for the 1C side
 - **Key separation.** `api_keys` → `versions:write` + `versions:read`; `obfuscate_keys` → `subjects:obfuscate` only. The obfuscation key must never be the key the exchange driver sends; config validation refuses a key in both lists.
 - **Masking on ingest has two passes**: before insert (registry lookup) and after insert over the batch ids with `obfuscated != true` — it catches a subject registered mid-batch and a resent duplicate stored before registration. Don't drop the second pass.
 - **Mask rules are config**, not code, and **not in this repo**: it is public, real attribute names of a client configuration must not be committed. The repo has only `config/obfuscation.example.yaml`; tests use `internal/config/testdata/obfuscation.yaml`. Path: `obfuscation.rules_file` / `OBFUSCATION_RULES_FILE`, image default `/etc/memoria/obfuscation.yaml` (mounted). The file is required — the server refuses to start without it; a version whose type has no rule is counted in `versions_without_rule`.
+- **`title` is built on ingest** from header attributes in the `titles` section of the rules file (names stay out of code). A tombstone takes the previous version's title and, when 1C sent none, its `subjects` (otherwise masking never finds it); masking rebuilds the title from the masked header (a tombstone's title is masked whole) — every masking path goes through `Service.mask`, not `Masker.Apply`. Applied title rules are remembered in the `meta` collection; `FillTitles` retitles changed or removed types in the background at startup (deploy checks `/health` right away).
+- **Search (`GET /api/v1/versions`) pages by cursor** `(written_at, version_id)` descending; indexes `period`, `type_period`, `user_period` match that sort and are built in the background (`EnsureSearchIndexes`), not in `EnsureIndexes`. Title search is a quoted case-insensitive regex, no index.
 - **Validation errors are per version** (`rejected[]` with index and field names); a bad snapshot must not block the rest of the batch.
 - Personal data lives in `header`/`tables` (contractor presentation, free-form key/value sections, addresses). Do not log bodies.
 

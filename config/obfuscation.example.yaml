@@ -15,6 +15,18 @@
 # A reference keeps type and uuid, its presentation becomes the mask; strings
 # and numbers become the mask; empty strings, null and booleans stay.
 # A type without personal data needs no rule.
+#
+# titles: header attributes joined by spaces into the version title, which
+# GET /api/v1/versions searches (a reference gives its presentation). A type
+# without a title rule stores versions without a title. A tombstone takes the
+# title of the previous version. When a title attribute is masked, the title
+# is rebuilt from the masked header (a tombstone's title is masked whole).
+titles:
+  Документ.Накладная: [Номер, Дата]
+  Документ.КассовыйОрдер: [Номер, Дата]
+  Справочник.Номенклатура: [Код, Наименование]
+  Справочник.Контрагенты: [Код, Наименование]
+
 rules:
   Документ.Накладная:
     header: [Получатель, АдресДоставки, Комментарий]

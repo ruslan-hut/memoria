@@ -1,4 +1,11 @@
 # Test fixture with generic names; tests must not depend on real rules.
+# КассовыйОрдер titles by a masked attribute on purpose: masking must reach the title
+titles:
+  Документ.Накладная: [Номер, Дата]
+  Документ.КассовыйОрдер: [Номер, Контрагент]
+  Справочник.Номенклатура: [Код, Наименование]
+  Справочник.Контрагенты: [Код, Наименование]
+
 rules:
   Документ.Накладная:
     header: [Контрагент, Получатель, АдресДоставки]

@@ -35,6 +35,7 @@ type versionDoc struct {
 	Metrics       metricsDoc `bson:"metrics"`
 	Header        *bson.D    `bson:"header,omitempty"`
 	Tables        *bson.D    `bson:"tables,omitempty"`
+	Title         string     `bson:"title,omitempty"`
 	Obfuscated    bool       `bson:"obfuscated,omitempty"`
 	ReceivedAt    time.Time  `bson:"received_at"`
 }
@@ -103,6 +104,22 @@ func (r *VersionRepository) EnsureIndexes(ctx context.Context, retention time.Du
 		return fmt.Errorf("update TTL index: %w", err)
 	}
 
+	return nil
+}
+
+// EnsureSearchIndexes creates the indexes of the search: newest first over a
+// period, by type or by user. Ingest does not need them, so the app builds
+// them in the background: on a large collection a build takes longer than
+// the deploy waits for /health.
+func (r *VersionRepository) EnsureSearchIndexes(ctx context.Context) error {
+	models := []mongo.IndexModel{
+		{Keys: bson.D{{Key: "written_at", Value: -1}, {Key: "version_id", Value: -1}}, Options: options.Index().SetName("period")},
+		{Keys: bson.D{{Key: "object_type", Value: 1}, {Key: "written_at", Value: -1}, {Key: "version_id", Value: -1}}, Options: options.Index().SetName("type_period")},
+		{Keys: bson.D{{Key: "user.uuid", Value: 1}, {Key: "written_at", Value: -1}, {Key: "version_id", Value: -1}}, Options: options.Index().SetName("user_period")},
+	}
+	if _, err := r.coll.Indexes().CreateMany(ctx, models); err != nil {
+		return fmt.Errorf("create search indexes: %w", err)
+	}
 	return nil
 }
 
@@ -240,6 +257,7 @@ func toDoc(v *domain.Version) *versionDoc {
 		Metrics:       metricsDoc(v.Metrics),
 		Header:        bodyToBSON(v.Header),
 		Tables:        bodyToBSON(v.Tables),
+		Title:         v.Title,
 		Obfuscated:    v.Obfuscated,
 		ReceivedAt:    v.ReceivedAt.UTC(),
 	}
@@ -262,6 +280,7 @@ func fromDoc(doc *versionDoc) *domain.Version {
 		Metrics:       domain.Metrics(doc.Metrics),
 		Header:        bsonToBody(doc.Header),
 		Tables:        bsonToBody(doc.Tables),
+		Title:         doc.Title,
 		Obfuscated:    doc.Obfuscated,
 		ReceivedAt:    doc.ReceivedAt,
 	}
@@ -343,9 +362,17 @@ func (r *VersionRepository) Mask(ctx context.Context, q domain.MaskQuery, apply 
 		if masked.Tables != nil {
 			set = append(set, bson.E{Key: "tables", Value: masked.Tables})
 		}
+		update := bson.D{}
+		if masked.Title != "" {
+			set = append(set, bson.E{Key: "title", Value: masked.Title})
+		} else {
+			// the title rule was removed: a stored title may hold what is masked now
+			update = append(update, bson.E{Key: "$unset", Value: bson.D{{Key: "title", Value: ""}}})
+		}
+		update = append(update, bson.E{Key: "$set", Value: set})
 		models = append(models, mongo.NewUpdateOneModel().
 			SetFilter(bson.D{{Key: "version_id", Value: doc.VersionID}}).
-			SetUpdate(bson.D{{Key: "$set", Value: set}}))
+			SetUpdate(update))
 
 		if len(models) >= maskWriteBatch {
 			if err := flush(); err != nil {

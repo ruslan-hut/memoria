@@ -33,6 +33,15 @@ type fakeService struct {
 	err        error
 	statsDays  int
 	obfuscated string
+	search     *domain.SearchQuery
+}
+
+func (f *fakeService) Search(_ context.Context, q domain.SearchQuery) (*domain.SearchPage, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.search = &q
+	return &domain.SearchPage{Versions: []domain.SearchRow{}}, nil
 }
 
 func (f *fakeService) Ingest(_ context.Context, versions []domain.Version) ([]string, error) {
@@ -179,6 +188,8 @@ func TestScopes(t *testing.T) {
 		{http.MethodGet, base + "/versions/" + versionOne, testObfuscateKey, http.StatusForbidden},
 		{http.MethodGet, base + "/diff?from=" + versionOne + "&to=" + versionOne, testObfuscateKey, http.StatusForbidden},
 		{http.MethodGet, "/api/v1/stats", testObfuscateKey, http.StatusForbidden},
+		{http.MethodGet, "/api/v1/versions?from=2026-12-01&to=2026-12-03", testObfuscateKey, http.StatusForbidden},
+		{http.MethodGet, "/api/v1/versions?from=2026-12-01&to=2026-12-03", testAPIKey, http.StatusOK},
 		{http.MethodPost, "/api/v1/subjects/" + testSubject + "/obfuscate", testAPIKey, http.StatusForbidden},
 		{http.MethodPost, "/api/v1/subjects/" + testSubject + "/obfuscate", "", http.StatusUnauthorized},
 		{http.MethodGet, base + "/versions", testAPIKey, http.StatusOK},
@@ -385,5 +396,65 @@ func TestObfuscate(t *testing.T) {
 				t.Fatalf("got %d arg %q: %s", rec.Code, svc.obfuscated, rec.Body)
 			}
 		})
+	}
+}
+
+func TestSearchQuery(t *testing.T) {
+	cursor := domain.SearchCursor{WrittenAt: time.Date(2026, 12, 3, 12, 0, 0, 5e6, time.UTC), VersionID: versionOne}
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	tests := []struct {
+		name    string
+		query   string
+		want    *domain.SearchQuery
+		wantErr string
+	}{
+		{"dates: to includes the day", "from=2026-12-01&to=2026-12-03",
+			&domain.SearchQuery{From: day(1), To: day(4), Limit: 100}, ""},
+		{"rfc 3339 in another zone", "from=2026-12-01T02:00:00%2B02:00&to=2026-12-03T00:00:00Z",
+			&domain.SearchQuery{From: day(1), To: day(3), Limit: 100}, ""},
+		{"all filters", "from=2026-12-01&to=2026-12-01&object_type=" + url.QueryEscape(testInvoice) +
+			"&title=+16880+&user=" + strings.ToUpper(testSubject) + "&subject=" + testSubject +
+			"&write_mode=undo_posting&source=http_service&deleted=true&limit=1000&cursor=" + cursor.String(),
+			&domain.SearchQuery{From: day(1), To: day(2), ObjectType: testInvoice, Title: "16880", UserUUID: testSubject,
+				Subject: testSubject, WriteMode: "undo_posting", Source: "http_service", DeletedOnly: true, Limit: 1000, After: &cursor}, ""},
+		{"no period", "object_type=" + url.QueryEscape(testInvoice), nil, "from: required"},
+		{"no end", "from=2026-12-01", nil, "to: required"},
+		{"date without zone", "from=2026-12-01T00:00:00&to=2026-12-02", nil, "from: RFC 3339"},
+		{"reversed", "from=2026-12-03&to=2026-12-01", nil, "before"},
+		{"bad type", "from=2026-12-01&to=2026-12-02&object_type=Накладная", nil, "object_type"},
+		{"bad user", "from=2026-12-01&to=2026-12-02&user=Оператор", nil, "user"},
+		{"bad mode", "from=2026-12-01&to=2026-12-02&write_mode=posted", nil, "write_mode"},
+		{"bad source", "from=2026-12-01&to=2026-12-02&source=web", nil, "source"},
+		{"bad deleted", "from=2026-12-01&to=2026-12-02&deleted=yes", nil, "deleted"},
+		{"limit too big", "from=2026-12-01&to=2026-12-02&limit=1001", nil, "limit"},
+		{"bad cursor", "from=2026-12-01&to=2026-12-02&cursor=xyz", nil, "cursor"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &fakeService{}
+			rec := do(t, newTestRouter(svc), http.MethodGet, "/api/v1/versions?"+tt.query, testAPIKey, nil)
+			if tt.wantErr != "" {
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "INVALID_QUERY") || !strings.Contains(rec.Body.String(), tt.wantErr) {
+					t.Fatalf("got %d %s, want 400 with %q", rec.Code, rec.Body, tt.wantErr)
+				}
+				return
+			}
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"versions":[]`) {
+				t.Fatalf("got %d %s", rec.Code, rec.Body)
+			}
+			got, want := *svc.search, *tt.want
+			if (got.After == nil) != (want.After == nil) || got.After != nil && *got.After != *want.After {
+				t.Fatalf("cursor %+v, want %+v", got.After, want.After)
+			}
+			got.After, want.After = nil, nil
+			if got != want {
+				t.Fatalf("query\ngot  %+v\nwant %+v", got, want)
+			}
+		})
+	}
+
+	svc := &fakeService{err: errors.New("down")}
+	if rec := do(t, newTestRouter(svc), http.MethodGet, "/api/v1/versions?from=2026-12-01&to=2026-12-02", testAPIKey, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("storage error: %d", rec.Code)
 	}
 }

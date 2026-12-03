@@ -47,6 +47,9 @@ type Version struct {
 	Metrics       Metrics  `json:"metrics"`
 	Header        *Body    `json:"header,omitempty"`
 	Tables        *Body    `json:"tables,omitempty"`
+	// Title is built by the service on ingest from header attributes named in
+	// the rules file; a tombstone takes the title of the previous version.
+	Title string `json:"title,omitempty"`
 	// Obfuscated is set by the service when personal data of the version was
 	// masked; 1C never sends it.
 	Obfuscated bool      `json:"obfuscated,omitempty"`

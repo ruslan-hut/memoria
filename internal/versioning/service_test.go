@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	subjects := mongodb.NewSubjectRepository(db)
 	return &fixture{
-		svc:      New(versions, subjects, domain.NewMasker(maskedValue, rules), slog.New(slog.NewTextHandler(io.Discard, nil))),
+		svc:      New(versions, subjects, domain.NewMasker(maskedValue, rules.Mask), domain.NewTitler(rules.Titles), slog.New(slog.NewTextHandler(io.Discard, nil))),
 		versions: versions,
 		subjects: subjects,
 	}
@@ -295,5 +296,275 @@ func TestStatsWindow(t *testing.T) {
 	}
 	if len(st.Daily) != 1 || st.Daily[0].Date != "2026-12-02" || st.Storage.Versions != 2 || st.Storage.Subjects != 1 {
 		t.Fatalf("stats %+v", st)
+	}
+}
+
+func tombstone(n int, objectType, objectUUID string, seq int64, subjects ...string) domain.Version {
+	return domain.Version{
+		VersionID:  vid(n),
+		ObjectType: objectType,
+		ObjectUUID: objectUUID,
+		WrittenAt:  time.Now().UTC(),
+		WriteSeq:   seq,
+		User:       domain.User{UUID: subjectB, Name: "Оператор"},
+		Source:     "client",
+		WriteMode:  "delete",
+		Hash:       strings.Repeat("b", 64),
+		Deleted:    true,
+		Subjects:   subjects,
+		ReceivedAt: time.Now().UTC(),
+	}
+}
+
+func (f *fixture) title(t *testing.T, objectType, objectUUID string, n int) string {
+	t.Helper()
+	v, err := f.svc.Get(context.Background(), objectType, objectUUID, vid(n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.Title
+}
+
+func TestTitlesOnIngestAndObfuscation(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const objectB = "22222222-2222-4222-8222-222222222222"
+	const objectC = "33333333-3333-4333-8333-333333333333"
+
+	order := snapshot(t, 3, cashOrder, 1, subjectA)
+	order.ObjectUUID = objectB
+	lone := tombstone(5, invoice, objectC, 7)
+	lone.Title = "sent by 1C"
+
+	// the tombstone of the invoice finds its previous version in the batch
+	if _, err := f.svc.Ingest(ctx, []domain.Version{
+		tombstone(2, invoice, objectA, 2), snapshot(t, 1, invoice, 1), order, lone,
+		snapshot(t, 6, contractor, 1),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// the tombstone of the cash order finds it in storage; 1C sends no
+	// subjects with it, so it inherits them with the title
+	if _, err := f.svc.Ingest(ctx, []domain.Version{tombstone(4, cashOrder, objectB, 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := f.svc.Get(ctx, cashOrder, objectB, vid(4)); err != nil || !slices.Equal(v.Subjects, []string{subjectA}) {
+		t.Fatalf("tombstone subjects: %+v %v", v, err)
+	}
+
+	tests := []struct {
+		objectType, objectUUID string
+		n                      int
+		want                   string
+	}{
+		{invoice, objectA, 1, "16880"},
+		{invoice, objectA, 2, "16880"},
+		{cashOrder, objectB, 3, "7 " + personal},
+		{cashOrder, objectB, 4, "7 " + personal},
+		{invoice, objectC, 5, ""},
+		{contractor, objectA, 6, "000123 Квітка"},
+	}
+	for _, tt := range tests {
+		if got := f.title(t, tt.objectType, tt.objectUUID, tt.n); got != tt.want {
+			t.Errorf("version %d: title %q, want %q", tt.n, got, tt.want)
+		}
+	}
+
+	if _, err := f.svc.Obfuscate(ctx, subjectA); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.title(t, cashOrder, objectB, 3); got != "7 "+maskedValue {
+		t.Errorf("masked version title %q", got)
+	}
+	if got := f.title(t, cashOrder, objectB, 4); got != maskedValue {
+		t.Errorf("masked tombstone title %q", got)
+	}
+
+	// a registered subject: the title is masked before insert
+	next := snapshot(t, 7, cashOrder, 3, subjectA)
+	next.ObjectUUID = objectB
+	if _, err := f.svc.Ingest(ctx, []domain.Version{next}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.title(t, cashOrder, objectB, 7); got != "7 "+maskedValue {
+		t.Errorf("ingested title %q", got)
+	}
+
+	// a registered subject, the previous version in the same batch
+	const objectD = "44444444-4444-4444-8444-444444444444"
+	order2 := snapshot(t, 8, cashOrder, 1, subjectA)
+	order2.ObjectUUID = objectD
+	if _, err := f.svc.Ingest(ctx, []domain.Version{order2, tombstone(9, cashOrder, objectD, 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.title(t, cashOrder, objectD, 9); got != maskedValue {
+		t.Errorf("tombstone after masked version in batch: %q", got)
+	}
+}
+
+func TestFillTitles(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const objectB = "22222222-2222-4222-8222-222222222222"
+
+	order := snapshot(t, 3, cashOrder, 1, subjectA)
+	order.ObjectUUID = objectB
+	// stored before titles existed, the cash order masked by the old code
+	if _, err := f.versions.InsertMany(ctx, []domain.Version{
+		snapshot(t, 1, invoice, 1), tombstone(2, invoice, objectA, 2), order, tombstone(4, cashOrder, objectB, 2),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	masker := domain.NewMasker(maskedValue, map[string]domain.MaskRule{cashOrder: {Header: []string{"Контрагент"}}})
+	if _, err := f.versions.Mask(ctx, domain.MaskQuery{Subjects: []string{subjectA}}, masker.Apply); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.svc.FillTitles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		objectType, objectUUID string
+		n                      int
+		want                   string
+	}{
+		{invoice, objectA, 1, "16880"},
+		{invoice, objectA, 2, "16880"},
+		{cashOrder, objectB, 3, "7 " + maskedValue},
+		{cashOrder, objectB, 4, maskedValue},
+	} {
+		if got := f.title(t, c.objectType, c.objectUUID, c.n); got != c.want {
+			t.Errorf("version %d: title %q, want %q", c.n, got, c.want)
+		}
+	}
+
+	applied, err := f.versions.AppliedTitleRules(ctx)
+	if err != nil || !slices.Equal(applied[invoice], []string{"Номер", "Дата"}) || len(applied) != 4 {
+		t.Fatalf("applied rules %v %v", applied, err)
+	}
+
+	// a changed rule retitles only its type
+	f.svc.titler = domain.NewTitler(map[string][]string{invoice: {"СуммаДокумента", "Номер"}, cashOrder: {"Номер", "Контрагент"}})
+	if err := f.svc.FillTitles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.title(t, invoice, objectA, 2); got != "100 16880" {
+		t.Errorf("retitled tombstone %q", got)
+	}
+	if v, _ := f.svc.Get(ctx, cashOrder, objectB, vid(4)); !slices.Equal(v.Subjects, []string{subjectA}) {
+		t.Errorf("tombstone did not inherit subjects: %v", v.Subjects)
+	}
+
+	// a removed rule clears its titles
+	f.svc.titler = domain.NewTitler(map[string][]string{invoice: {"СуммаДокумента", "Номер"}})
+	if err := f.svc.FillTitles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := f.title(t, cashOrder, objectB, 3), f.title(t, cashOrder, objectB, 4); a != "" || b != "" {
+		t.Errorf("titles of a removed rule: %q %q", a, b)
+	}
+	if applied, _ := f.versions.AppliedTitleRules(ctx); len(applied) != 1 {
+		t.Errorf("applied rules %v", applied)
+	}
+}
+
+func TestSearch(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const objectB = "22222222-2222-4222-8222-222222222222"
+	base := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+
+	var batch []domain.Version
+	for i := 1; i <= 5; i++ {
+		v := snapshot(t, i, invoice, int64(i))
+		v.WrittenAt = base.Add(time.Duration(i) * time.Minute)
+		batch = append(batch, v)
+	}
+	// same written_at: the cursor must not lose or repeat one of them
+	c := snapshot(t, 6, contractor, 1, subjectA)
+	c.WrittenAt = base.Add(5 * time.Minute)
+	c.User = domain.User{UUID: subjectA, Name: "Інший"}
+	c.Source = "exchange_load"
+	d := tombstone(7, contractor, objectA, 2, subjectA)
+	d.WrittenAt = base.Add(6 * time.Minute)
+	old := snapshot(t, 8, goods, 1)
+	old.ObjectUUID = objectB
+	old.WrittenAt = base.Add(-24 * time.Hour)
+	batch = append(batch, c, d, old)
+	if _, err := f.svc.Ingest(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+
+	day := domain.SearchQuery{From: base.Truncate(24 * time.Hour), To: base.Truncate(24 * time.Hour).AddDate(0, 0, 1), Limit: 100}
+	with := func(mod func(*domain.SearchQuery)) domain.SearchQuery {
+		q := day
+		mod(&q)
+		return q
+	}
+	tests := []struct {
+		name string
+		q    domain.SearchQuery
+		want []int
+	}{
+		{"period, newest first", day, []int{7, 6, 5, 4, 3, 2, 1}},
+		{"previous day", with(func(q *domain.SearchQuery) { q.From, q.To = q.From.AddDate(0, 0, -1), q.From }), []int{8}},
+		{"type", with(func(q *domain.SearchQuery) { q.ObjectType = contractor }), []int{7, 6}},
+		{"title, case-insensitive", with(func(q *domain.SearchQuery) { q.Title = "КВІТ" }), []int{7, 6}},
+		{"title is literal", with(func(q *domain.SearchQuery) { q.Title = "000.23" }), nil},
+		{"user", with(func(q *domain.SearchQuery) { q.UserUUID = subjectA }), []int{6}},
+		{"write mode", with(func(q *domain.SearchQuery) { q.WriteMode = "delete" }), []int{7}},
+		{"deleted only", with(func(q *domain.SearchQuery) { q.DeletedOnly = true }), []int{7}},
+		{"subject", with(func(q *domain.SearchQuery) { q.Subject = subjectA }), []int{7, 6}},
+		{"source", with(func(q *domain.SearchQuery) { q.Source = "exchange_load" }), []int{6}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			page, err := f.svc.Search(ctx, tt.q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []int
+			for _, r := range page.Versions {
+				var n int
+				fmt.Sscanf(r.VersionID[len(r.VersionID)-12:], "%d", &n)
+				got = append(got, n)
+			}
+			if !slices.Equal(got, tt.want) || page.NextCursor != "" {
+				t.Fatalf("got %v next %q, want %v", got, page.NextCursor, tt.want)
+			}
+		})
+	}
+
+	var got []string
+	q := with(func(q *domain.SearchQuery) { q.Limit = 2 })
+	for pages := 0; ; pages++ {
+		if pages > 5 {
+			t.Fatal("cursor does not advance")
+		}
+		page, err := f.svc.Search(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range page.Versions {
+			got = append(got, r.VersionID)
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		if q.After, err = domain.ParseSearchCursor(page.NextCursor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{vid(7), vid(6), vid(5), vid(4), vid(3), vid(2), vid(1)}
+	if !slices.Equal(got, want) {
+		t.Fatalf("pages\ngot  %v\nwant %v", got, want)
+	}
+
+	page, err := f.svc.Search(ctx, with(func(q *domain.SearchQuery) { q.ObjectType = contractor; q.Limit = 1 }))
+	if err != nil || len(page.Versions) != 1 {
+		t.Fatal(page, err)
+	}
+	if r := page.Versions[0]; r.Title != "000123 Квітка" || !r.Deleted || r.ObjectUUID != objectA {
+		t.Fatalf("row %+v", r)
 	}
 }

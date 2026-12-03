@@ -65,35 +65,42 @@ type VersionsConfig struct {
 	MaxBatch int `yaml:"max_batch" env:"VERSIONS_MAX_BATCH" env-default:"500"`
 }
 
-// ObfuscationConfig points to the mask rules. Rules name attributes of a
-// particular 1C configuration, so they live outside the repository: the image
-// expects the file mounted at the default path, and the repository ships only
-// config/obfuscation.example.yaml.
+// ObfuscationConfig points to the rules file: mask rules and title rules.
+// Rules name attributes of a particular 1C configuration, so they live outside
+// the repository: the image expects the file mounted at the default path, and
+// the repository ships only config/obfuscation.example.yaml.
 type ObfuscationConfig struct {
 	// Mask replaces strings and reference presentations.
 	Mask string `yaml:"mask" env:"OBFUSCATION_MASK" env-default:"***"`
 	// RulesFile is the YAML file with rules by object_type.
 	RulesFile string `yaml:"rules_file" env:"OBFUSCATION_RULES_FILE" env-default:"/etc/memoria/obfuscation.yaml"`
-	// Rules are loaded from RulesFile.
+	// Rules are the mask rules loaded from RulesFile.
 	Rules map[string]domain.MaskRule `yaml:"-"`
+	// Titles are the title attributes loaded from RulesFile.
+	Titles map[string][]string `yaml:"-"`
 }
 
-type rulesFile struct {
-	Rules map[string]domain.MaskRule `yaml:"rules"`
+// Rules is the content of the rules file.
+type Rules struct {
+	// Mask lists attributes with personal data by object_type.
+	Mask map[string]domain.MaskRule `yaml:"rules"`
+	// Titles lists header attributes that make up the title by object_type.
+	Titles map[string][]string `yaml:"titles"`
 }
 
-// LoadRules reads mask rules. The file is required: without it obfuscation
-// would register subjects and silently mask nothing.
-func LoadRules(path string) (map[string]domain.MaskRule, error) {
+// LoadRules reads the rules file. The file is required: without it
+// obfuscation would register subjects and silently mask nothing. Title rules
+// are optional: a type without one stores versions without a title.
+func LoadRules(path string) (*Rules, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("obfuscation rules (obfuscation.rules_file / OBFUSCATION_RULES_FILE): %w", err)
 	}
-	var f rulesFile
+	var f Rules
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("obfuscation rules %s: %w", path, err)
 	}
-	for objectType, rule := range f.Rules {
+	for objectType, rule := range f.Mask {
 		if _, err := domain.ObjectClass(objectType); err != nil {
 			return nil, fmt.Errorf("obfuscation rules %s: %w", path, err)
 		}
@@ -101,7 +108,15 @@ func LoadRules(path string) (map[string]domain.MaskRule, error) {
 			return nil, fmt.Errorf("obfuscation rules %s: %s has no header or tables", path, objectType)
 		}
 	}
-	return f.Rules, nil
+	for objectType, attrs := range f.Titles {
+		if _, err := domain.ObjectClass(objectType); err != nil {
+			return nil, fmt.Errorf("obfuscation rules %s: titles: %w", path, err)
+		}
+		if len(attrs) == 0 {
+			return nil, fmt.Errorf("obfuscation rules %s: titles: %s has no attributes", path, objectType)
+		}
+	}
+	return &f, nil
 }
 
 type LogConfig struct {
@@ -130,7 +145,7 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg.Obfuscation.Rules = rules
+	cfg.Obfuscation.Rules, cfg.Obfuscation.Titles = rules.Mask, rules.Titles
 
 	return &cfg, nil
 }

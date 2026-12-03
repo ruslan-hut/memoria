@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -335,4 +336,64 @@ func TestDiffLargeTablePairsByPosition(t *testing.T) {
 func itoa(i int) string {
 	b, _ := json.Marshal(i)
 	return string(b)
+}
+
+func TestTitler(t *testing.T) {
+	titler := NewTitler(map[string][]string{
+		"Документ.РасходнаяНакладная": {"Номер", "Дата"},
+		"Справочник.Контрагенты":      {"Код", "Наименование", "Контрагент"},
+	})
+	tests := []struct {
+		name, objectType, header, want string
+	}{
+		{"number and date in rule order", "Документ.РасходнаяНакладная", `{"Дата":"2026-12-03T10:00:00","Проведен":true,"Номер":" 16880 "}`, "16880 2026-12-03T10:00:00"},
+		{"missing and empty values skipped", "Документ.РасходнаяНакладная", `{"Номер":"","Сумма":1}`, ""},
+		{"number and reference", "Справочник.Контрагенты", `{"Код":123,"Наименование":null,"Контрагент":{"type":"Справочник.Контрагенты","uuid":"x","presentation":"ТОВ Ромашка"}}`, "123 ТОВ Ромашка"},
+		{"no rule", "Справочник.Товары", `{"Код":"1"}`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := parseVersion(t, tt.objectType, tt.header, `{}`)
+			if got := titler.Title(v); got != tt.want {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+	if got := titler.Title(&Version{ObjectType: "Документ.РасходнаяНакладная", Deleted: true}); got != "" {
+		t.Fatalf("tombstone: %q", got)
+	}
+}
+
+func TestMaskTitle(t *testing.T) {
+	m := NewMasker("***", map[string]MaskRule{"Справочник.Контрагенты": {Header: []string{"Наименование"}}})
+	tests := []struct {
+		name, objectType, title string
+		attrs                   []string
+		want                    string
+	}{
+		{"masked attribute", "Справочник.Контрагенты", "1 Іваненко", []string{"Код", "Наименование"}, "***"},
+		{"no masked attribute", "Справочник.Контрагенты", "1", []string{"Код"}, "1"},
+		{"no rule", "Справочник.Товары", "1 Гель", []string{"Код", "Наименование"}, "1 Гель"},
+		{"empty title", "Справочник.Контрагенты", "", []string{"Наименование"}, ""},
+	}
+	for _, tt := range tests {
+		v := &Version{ObjectType: tt.objectType, Title: tt.title}
+		m.MaskTitle(v, tt.attrs)
+		if v.Title != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, v.Title, tt.want)
+		}
+	}
+}
+
+func TestSearchCursor(t *testing.T) {
+	c := SearchCursor{WrittenAt: time.Date(2026, 12, 3, 12, 34, 56, 789e6, time.UTC), VersionID: "ce0615db-721e-46ff-816d-1a819c78d709"}
+	got, err := ParseSearchCursor(c.String())
+	if err != nil || *got != c {
+		t.Fatalf("round trip: %+v %v", got, err)
+	}
+	for _, bad := range []string{"", "!!", "MTIz", "eF9jZTA2MTVkYg"} {
+		if _, err := ParseSearchCursor(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
 }

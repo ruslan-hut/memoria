@@ -35,6 +35,7 @@ func NewRouter(d RouterDeps) http.Handler {
 		r.Use(limitBody(d.MaxBodyBytes))
 
 		r.With(d.Keys.Require(ScopeVersionsWrite)).Post("/versions", d.Versions.Ingest)
+		r.With(d.Keys.Require(ScopeVersionsRead)).Get("/versions", d.Versions.Search)
 
 		r.Route("/objects/{objectType}/{objectUUID}", func(r chi.Router) {
 			r.Use(d.Keys.Require(ScopeVersionsRead))

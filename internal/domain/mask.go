@@ -103,6 +103,22 @@ func (m *Masker) Apply(v *Version) bool {
 	return true
 }
 
+// MaskTitle masks the whole title of v when the rule of its type masks any of
+// the title attributes. It is for a tombstone, whose title came from the
+// previous version and cannot be rebuilt from a header.
+func (m *Masker) MaskTitle(v *Version, attrs []string) {
+	rule, ok := m.rules[v.ObjectType]
+	if !ok || v.Title == "" {
+		return
+	}
+	for _, a := range attrs {
+		if slices.Contains(rule.Header, a) {
+			v.Title = m.mask
+			return
+		}
+	}
+}
+
 func (m *Masker) maskValue(v any) any {
 	switch t := v.(type) {
 	case string:
