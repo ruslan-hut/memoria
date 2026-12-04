@@ -28,6 +28,7 @@ type versionDoc struct {
 	User          userDoc    `bson:"user"`
 	Source        string     `bson:"source"`
 	WriteMode     string     `bson:"write_mode"`
+	Created       *bool      `bson:"created,omitempty"`
 	ConfigVersion string     `bson:"config_version,omitempty"`
 	Hash          string     `bson:"hash"`
 	Deleted       bool       `bson:"deleted"`
@@ -211,6 +212,7 @@ func (r *VersionRepository) ListByObject(ctx context.Context, objectType, object
 			User:       domain.User{UUID: doc.User.UUID, Name: doc.User.Name},
 			Source:     doc.Source,
 			WriteMode:  doc.WriteMode,
+			Created:    doc.Created,
 			Hash:       doc.Hash,
 			Deleted:    doc.Deleted,
 			Obfuscated: doc.Obfuscated,
@@ -250,6 +252,7 @@ func toDoc(v *domain.Version) *versionDoc {
 		User:          userDoc{UUID: v.User.UUID, Name: v.User.Name},
 		Source:        v.Source,
 		WriteMode:     v.WriteMode,
+		Created:       v.Created,
 		ConfigVersion: v.ConfigVersion,
 		Hash:          v.Hash,
 		Deleted:       v.Deleted,
@@ -273,6 +276,7 @@ func fromDoc(doc *versionDoc) *domain.Version {
 		User:          domain.User{UUID: doc.User.UUID, Name: doc.User.Name},
 		Source:        doc.Source,
 		WriteMode:     doc.WriteMode,
+		Created:       doc.Created,
 		ConfigVersion: doc.ConfigVersion,
 		Hash:          doc.Hash,
 		Deleted:       doc.Deleted,

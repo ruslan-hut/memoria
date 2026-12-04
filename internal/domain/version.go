@@ -36,10 +36,14 @@ type Version struct {
 	WrittenAt  time.Time `json:"written_at"`
 	// WriteSeq orders versions of one object. It comes from 1C, not from the
 	// arrival time: batches may be delivered out of order.
-	WriteSeq      int64    `json:"write_seq"`
-	User          User     `json:"user"`
-	Source        string   `json:"source"`
-	WriteMode     string   `json:"write_mode"`
+	WriteSeq  int64  `json:"write_seq"`
+	User      User   `json:"user"`
+	Source    string `json:"source"`
+	WriteMode string `json:"write_mode"`
+	// Created marks the first write of a new object (IsNew() in 1C before the
+	// write); nil when 1C did not send it, as in versions captured before the
+	// field existed.
+	Created       *bool    `json:"created,omitempty"`
 	ConfigVersion string   `json:"config_version,omitempty"`
 	Hash          string   `json:"hash"`
 	Deleted       bool     `json:"deleted"`
@@ -116,6 +120,7 @@ type VersionSummary struct {
 	User       User      `json:"user"`
 	Source     string    `json:"source"`
 	WriteMode  string    `json:"write_mode"`
+	Created    *bool     `json:"created,omitempty"`
 	Hash       string    `json:"hash"`
 	Deleted    bool      `json:"deleted"`
 	Obfuscated bool      `json:"obfuscated,omitempty"`
@@ -130,6 +135,7 @@ func (v *Version) Summary() VersionSummary {
 		User:       v.User,
 		Source:     v.Source,
 		WriteMode:  v.WriteMode,
+		Created:    v.Created,
 		Hash:       v.Hash,
 		Deleted:    v.Deleted,
 		Obfuscated: v.Obfuscated,
@@ -193,6 +199,9 @@ func (v *Version) Validate() error {
 	}
 	if _, ok := modes[v.WriteMode]; !ok {
 		errs = append(errs, fmt.Errorf("write_mode: unknown value %q for %s", v.WriteMode, v.ObjectType))
+	}
+	if v.Deleted && v.Created != nil && *v.Created {
+		errs = append(errs, errors.New("created: a tombstone cannot be the first write"))
 	}
 	if !hashPattern.MatchString(v.Hash) {
 		errs = append(errs, errors.New("hash: must be lowercase hex SHA-256"))

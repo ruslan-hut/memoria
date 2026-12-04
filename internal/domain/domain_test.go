@@ -59,6 +59,9 @@ func TestValidate(t *testing.T) {
 		{name: "old field names", patch: map[string]any{"object_type": nil, "object_uuid": nil, "doc_type": "РасходнаяНакладная"}, wantErr: []string{"object_type", "object_uuid"}},
 		{name: "header not an object", patch: map[string]any{"header": []any{1}}, wantErr: []string{"header"}},
 		{name: "missing tables", patch: map[string]any{"tables": nil}, wantErr: []string{"tables"}},
+		{name: "created", patch: map[string]any{"created": true}},
+		{name: "tombstone not created", patch: map[string]any{"write_mode": "delete", "deleted": true, "created": false, "header": nil, "tables": nil}},
+		{name: "tombstone cannot be created", patch: map[string]any{"write_mode": "delete", "deleted": true, "created": true, "header": nil, "tables": nil}, wantErr: []string{"created"}},
 		{name: "bad subject", patch: map[string]any{"subjects": []string{"x"}}, wantErr: []string{"subjects"}},
 		{name: "several errors", patch: map[string]any{"version_id": "x", "write_seq": 0, "hash": "ABC"}, wantErr: []string{"version_id", "write_seq", "hash"}},
 	}

@@ -468,6 +468,58 @@ func TestFillTitles(t *testing.T) {
 	}
 }
 
+func TestCreatedFlag(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	yes, no := true, false
+
+	first := snapshot(t, 1, goods, 1)
+	first.Created = &yes
+	edit := snapshot(t, 2, goods, 2)
+	edit.Created = &no
+	unknown := snapshot(t, 3, goods, 3)
+	if _, err := f.svc.Ingest(ctx, []domain.Version{first, edit, unknown}); err != nil {
+		t.Fatal(err)
+	}
+
+	want := map[string]*bool{vid(1): &yes, vid(2): &no, vid(3): nil}
+	same := func(a, b *bool) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+	list, err := f.svc.List(ctx, goods, first.ObjectUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("list has %d versions, want 3", len(list))
+	}
+	for _, s := range list {
+		if !same(s.Created, want[s.VersionID]) {
+			t.Errorf("list %s: created %v, want %v", s.VersionID, s.Created, want[s.VersionID])
+		}
+	}
+
+	page, err := f.svc.Search(ctx, domain.SearchQuery{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Versions) != 3 {
+		t.Fatalf("search found %d versions, want 3", len(page.Versions))
+	}
+	for _, r := range page.Versions {
+		if !same(r.Created, want[r.VersionID]) {
+			t.Errorf("search %s: created %v, want %v", r.VersionID, r.Created, want[r.VersionID])
+		}
+	}
+
+	got, err := f.svc.Get(ctx, goods, first.ObjectUUID, vid(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !same(got.Created, &yes) {
+		t.Errorf("get: created %v, want true", got.Created)
+	}
+}
+
 func TestSearch(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

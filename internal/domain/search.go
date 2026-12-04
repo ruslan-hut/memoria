@@ -68,6 +68,7 @@ type SearchRow struct {
 	User       User      `json:"user"`
 	Source     string    `json:"source"`
 	WriteMode  string    `json:"write_mode"`
+	Created    *bool     `json:"created,omitempty"`
 	Deleted    bool      `json:"deleted"`
 }
 

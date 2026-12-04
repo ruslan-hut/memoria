@@ -64,7 +64,8 @@ func (r *VersionRepository) Search(ctx context.Context, q domain.SearchQuery) ([
 		SetProjection(bson.D{
 			{Key: "version_id", Value: 1}, {Key: "object_type", Value: 1}, {Key: "object_uuid", Value: 1},
 			{Key: "title", Value: 1}, {Key: "written_at", Value: 1}, {Key: "user", Value: 1},
-			{Key: "source", Value: 1}, {Key: "write_mode", Value: 1}, {Key: "deleted", Value: 1},
+			{Key: "source", Value: 1}, {Key: "write_mode", Value: 1}, {Key: "created", Value: 1},
+			{Key: "deleted", Value: 1},
 		})
 
 	cursor, err := r.coll.Find(ctx, filter, opts)
@@ -88,6 +89,7 @@ func (r *VersionRepository) Search(ctx context.Context, q domain.SearchQuery) ([
 			User:       domain.User{UUID: doc.User.UUID, Name: doc.User.Name},
 			Source:     doc.Source,
 			WriteMode:  doc.WriteMode,
+			Created:    doc.Created,
 			Deleted:    doc.Deleted,
 		})
 	}
