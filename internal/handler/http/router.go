@@ -25,7 +25,7 @@ func NewRouter(d RouterDeps) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	r.Use(middleware.ClientIPFromXFF("127.0.0.1/32", "::1/128"))
 	r.Use(requestLogger(d.Logger))
 	r.Use(middleware.Recoverer)
 
